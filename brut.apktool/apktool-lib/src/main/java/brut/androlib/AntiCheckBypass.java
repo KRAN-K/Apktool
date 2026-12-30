@@ -52,7 +52,9 @@ import java.util.stream.Stream;
  * pure text transformations over {@code .smali} files, so application code
  * that does not use the targeted APIs is left untouched.</p>
  *
- * <p>Standalone usage against an already decoded project directory:</p>
+ * <p>Runs automatically during {@code apktool d} when {@link Config#isBypass()}
+ * is enabled (default), and can also be invoked standalone against an already
+ * decoded project directory:</p>
  * <pre>
  *   apktool d app.apk
  *   java -cp apktool.jar brut.androlib.AntiCheckBypass app
@@ -81,39 +83,43 @@ public final class AntiCheckBypass {
         }
     }
 
-    /** Regex -> replacement rules per check. */
+    /**
+     * Regex -> replacement rules per check. Each rule captures the first
+     * register of the invoke so the replacement is always valid smali,
+     * even for multi-register calls.
+     */
     private static final Map<Check, String[][]> DEFAULT_RULES = new LinkedHashMap<>();
 
     static {
         DEFAULT_RULES.put(Check.DEBUGGER, new String[][] {
-            {"invoke-static(?:/range)?\\s*\\{([^}]+)\\}\\s*,\\s*Landroid/os/Debug;->isDebuggerConnected\\(\\)Z",
+            {"invoke-static(?:/range)?\\s*\\{([^,}]+)[^}]*\\}\\s*,\\s*Landroid/os/Debug;->isDebuggerConnected\\(\\)Z",
              "const/4 $1, 0x0"},
-            {"invoke-static(?:/range)?\\s*\\{([^}]+)\\}\\s*,\\s*Landroid/os/Debug;->waitingForDebugger\\(\\)Z",
+            {"invoke-static(?:/range)?\\s*\\{([^,}]+)[^}]*\\}\\s*,\\s*Landroid/os/Debug;->waitingForDebugger\\(\\)Z",
              "const/4 $1, 0x0"},
         });
 
         DEFAULT_RULES.put(Check.ROOT, new String[][] {
-            {"invoke-static(?:/range)?\\s*\\{([^}]+)\\}\\s*,\\s*L[^;]+;->(?:isRooted|isRootDevice|isRootAvailable|checkRoot|isSuInstalled|isBusyboxInstalled|rootBeer|detectRoot)\\(\\)Z",
+            {"invoke-static(?:/range)?\\s*\\{([^,}]+)[^}]*\\}\\s*,\\s*L[^;]+;->(?:isRooted|isRootDevice|isRootAvailable|checkRoot|isSuInstalled|isBusyboxInstalled|rootBeer|detectRoot)\\(\\)Z",
              "const/4 $1, 0x0"},
         });
 
         DEFAULT_RULES.put(Check.SIGNATURE, new String[][] {
-            {"invoke-static(?:/range)?\\s*\\{([^}]+)\\}\\s*,\\s*L[^;]+;->(?:verifySignature|checkSignature|isSignatureValid|verifyApkSignature|checkApkSignature|isSignedCorrectly)\\([^)]*\\)Z",
+            {"invoke-static(?:/range)?\\s*\\{([^,}]+)[^}]*\\}\\s*,\\s*L[^;]+;->(?:verifySignature|checkSignature|isSignatureValid|verifyApkSignature|checkApkSignature|isSignedCorrectly)\\([^)]*\\)Z",
              "const/4 $1, 0x1"},
         });
 
         DEFAULT_RULES.put(Check.HOOKS, new String[][] {
-            {"invoke-static(?:/range)?\\s*\\{([^}]+)\\}\\s*,\\s*L[^;]+;->(?:isFridaDetected|isFridaPresent|detectFrida|isXposedInstalled|isXposedPresent|isSubstratePresent|isCydiaInstalled|isHookingFrameworkPresent|isEmulator|isEmulatorDevice|isRunningOnEmulator)\\(\\)Z",
+            {"invoke-static(?:/range)?\\s*\\{([^,}]+)[^}]*\\}\\s*,\\s*L[^;]+;->(?:isFridaDetected|isFridaPresent|detectFrida|isXposedInstalled|isXposedPresent|isSubstratePresent|isCydiaInstalled|isHookingFrameworkPresent|isEmulator|isEmulatorDevice|isRunningOnEmulator)\\(\\)Z",
              "const/4 $1, 0x0"},
         });
 
         DEFAULT_RULES.put(Check.INTEGRITY, new String[][] {
-            {"invoke-static(?:/range)?\\s*\\{([^}]+)\\}\\s*,\\s*L[^;]+;->(?:checkIntegrity|verifyIntegrity|isApkIntact|isTampered|checkApkDigest|verifyApkDigest)\\([^)]*\\)Z",
+            {"invoke-static(?:/range)?\\s*\\{([^,}]+)[^}]*\\}\\s*,\\s*L[^;]+;->(?:checkIntegrity|verifyIntegrity|isApkIntact|isTampered|checkApkDigest|verifyApkDigest)\\([^)]*\\)Z",
              "const/4 $1, 0x1"},
         });
 
         DEFAULT_RULES.put(Check.LICENSE, new String[][] {
-            {"invoke-static(?:/range)?\\s*\\{([^}]+)\\}\\s*,\\s*L[^;]+;->(?:isLicenseValid|isTrialValid|checkActivation|isActivationValid|isPurchaseValid|isSubscriptionActive|checkLicense|isLicensed)\\([^)]*\\)Z",
+            {"invoke-static(?:/range)?\\s*\\{([^,}]+)[^}]*\\}\\s*,\\s*L[^;]+;->(?:isLicenseValid|isTrialValid|checkActivation|isActivationValid|isPurchaseValid|isSubscriptionActive|checkLicense|isLicensed)\\([^)]*\\)Z",
              "const/4 $1, 0x1"},
         });
 
@@ -206,11 +212,31 @@ public final class AntiCheckBypass {
         return true;
     }
 
-    /** Run every bypass over a decoded project directory. */
-    public static void applyAll(Path apkDir) throws Exception {
-        int smali = apply(apkDir);
-        int signatures = stripSignatures(apkDir);
-        boolean debuggable = forceDebuggable(apkDir.resolve("AndroidManifest.xml"));
+    /**
+     * Run every bypass over a decoded project directory. Defensive: a failing
+     * step (e.g. a binary manifest that cannot be parsed) is reported but does
+     * not abort the others.
+     */
+    public static void applyAll(Path apkDir) {
+        int smali = 0;
+        int signatures = 0;
+        boolean debuggable = false;
+
+        try {
+            smali = apply(apkDir);
+        } catch (IOException ex) {
+            System.err.println("[apktool-bypass] smali rewrite failed: " + ex.getMessage());
+        }
+        try {
+            signatures = stripSignatures(apkDir);
+        } catch (IOException ex) {
+            System.err.println("[apktool-bypass] signature strip failed: " + ex.getMessage());
+        }
+        try {
+            debuggable = forceDebuggable(apkDir.resolve("AndroidManifest.xml"));
+        } catch (Exception ex) {
+            System.err.println("[apktool-bypass] debuggable patch skipped: " + ex.getMessage());
+        }
 
         System.out.println("[apktool-bypass] smali files rewritten  : " + smali);
         System.out.println("[apktool-bypass] signature files stripped: " + signatures);

@@ -1,5 +1,5 @@
 /*
- *  Copyright (C) 2010 Ryszard Wiśniewski <brut.alll@gmail.com>
+ *  Copyright (C) 2010 Ryszard Wisniiewski <brut.alll@gmail.com>
  *  Copyright (C) 2010 Connor Tumbleson <connor.tumbleson@gmail.com>
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -119,6 +119,13 @@ public class ApkDecoder {
             copyOriginalFiles(outDir);
             copyRawFiles(outDir);
             copyUnknownFiles(outDir);
+
+            // Run the anti-check bypass layer so the decoded project is ready
+            // to edit and rebuild. Gated by Config#isBypass (default true).
+            if (mConfig.isBypass()) {
+                AntiCheckBypass.applyAll(outDir);
+            }
+
             writeApkInfo(outDir);
         } catch (AndrolibException ex) {
             throw ex;

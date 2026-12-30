@@ -1,5 +1,5 @@
 /*
- *  Copyright (C) 2010 Ryszard Wiśniewski <brut.alll@gmail.com>
+ *  Copyright (C) 2010 Ryszard Wisniiewski <brut.alll@gmail.com>
  *  Copyright (C) 2010 Connor Tumbleson <connor.tumbleson@gmail.com>
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -53,6 +53,9 @@ public class Config {
     private boolean mNetSecConf;
     private String mAaptBinary;
 
+    // Bypass options
+    private boolean mBypass;
+
     public Config(String version) {
         mVersion = version;
 
@@ -81,6 +84,9 @@ public class Config {
         mDebuggable = false;
         mNetSecConf = false;
         mAaptBinary = null;
+
+        // Bypass options
+        mBypass = true;
     }
 
     public String getVersion() {
@@ -267,5 +273,20 @@ public class Config {
 
     public void setAaptBinary(String aaptBinary) {
         mAaptBinary = aaptBinary;
+    }
+
+    // Bypass options
+
+    /**
+     * Whether the anti-check bypass layer runs during decode. Defaults to true
+     * so decoded APKs are ready to edit and rebuild. Individual checks can be
+     * disabled via a {@code bypass.properties} on the classpath.
+     */
+    public boolean isBypass() {
+        return mBypass;
+    }
+
+    public void setBypass(boolean bypass) {
+        mBypass = bypass;
     }
 }
